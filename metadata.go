@@ -236,10 +236,9 @@ func (m *metadata) putConsumerName(base int64, name string) {
 	m.aa.WriteStringAt(name, base+24)
 }
 
-// putConsumer writes the consumer in the metadata file.
-func (m *metadata) putConsumer(base int64, name string) {
+// putConsumer writes a consumer record and its initial cursor in the v1 format.
+func (m *metadata) putConsumer(base int64, name string, aid, offset int) {
 	m.putConsumerLength(base, len(name))
-	aid, offset := m.getHead()
 	m.putConsumerHead(base, aid, offset)
 	m.putConsumerName(base, name)
 	m.putNumConsumers(m.getNumConsumers() + 1)
@@ -247,8 +246,8 @@ func (m *metadata) putConsumer(base int64, name string) {
 }
 
 // getConsumer either finds an existing consumer with the given name or initializes
-// a new consumer with the given name and stores it into the metadata file.
-func (m *metadata) getConsumer(name string) (int64, error) {
+// a new consumer at the supplied position in the metadata file.
+func (m *metadata) getConsumer(name string, aid, offset int) (int64, error) {
 	if b, ok := m.co[name]; ok {
 		return b, nil
 	}
@@ -260,7 +259,7 @@ func (m *metadata) getConsumer(name string) (int64, error) {
 	}
 
 	m.size = newsize
-	m.putConsumer(oldsize, name)
+	m.putConsumer(oldsize, name, aid, offset)
 	return oldsize, nil
 }
 

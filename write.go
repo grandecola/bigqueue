@@ -22,73 +22,70 @@ func (q *MmapQueue) EnqueueString(message string) error {
 	return err
 }
 
-// enqueue writes the data hold by the given writer. It first writes the length
-// of the data, then the data itself. It is possible that the whole data may not
-// fit into one arena. This function takes care of spreading the data across
-// multiple arenas when necessary.
+// enqueue writes from a local copy of the tail cursor. Publish the tail only
+// after both the length and payload are written. On failure, a retry starts
+// at the committed tail and can reuse any arena files already allocated.
 func (q *MmapQueue) enqueue(w writer) error {
-	var err error
-	aid, offset := q.md.getTail()
-	aid, offset, err = q.writeLength(aid, offset, uint64(w.len()))
+	position, err := q.writeLength(q.tail, uint64(w.len()))
+	if err != nil {
+		return err
+	}
+	position, err = q.writeBytes(w, position)
 	if err != nil {
 		return err
 	}
 
-	aid, offset, err = q.writeBytes(w, aid, offset)
-	if err != nil {
-		return err
-	}
-
-	q.md.putTail(aid, offset)
+	q.md.putTail(position.node.id, position.offset)
+	q.tail = position
 	q.incrMutOps()
-
 	return nil
 }
 
-// writeLength writes the length into tail arena. Note that length is
-// always written in 1 arena, it is never broken across arenas.
-func (q *MmapQueue) writeLength(aid, offset int, length uint64) (int, int, error) {
-	if offset+cInt64Size > q.conf.arenaSize {
-		aid, offset = aid+1, 0
+// nextWriteArena advances across the current arena boundary. Keep an empty
+// node at an exact-fit tail without creating its file until it is written.
+func nextWriteArena(position arenaCursor) arenaCursor {
+	node := position.node
+	if node.next == nil {
+		node.next = &arenaNode{id: node.id + 1}
 	}
-
-	aa, err := q.am.getArena(aid)
-	if err != nil {
-		return 0, 0, err
-	}
-	aa.WriteUint64At(length, int64(offset))
-
-	offset += cInt64Size
-	if offset == q.conf.arenaSize {
-		aid, offset = aid+1, 0
-	}
-
-	return aid, offset, nil
+	return arenaCursor{node: node.next}
 }
 
-// writeBytes writes byteSlice in arena(s) with aid starting at offset.
-func (q *MmapQueue) writeBytes(w writer, aid, offset int) (int, int, error) {
-	length := w.len()
-	counter := 0
-	for {
-		aa, err := q.am.getArena(aid)
-		if err != nil {
-			return 0, 0, err
-		}
-
-		bytesWritten := w.writeTo(aa, offset, counter)
-		counter += bytesWritten
-		offset += bytesWritten
-
-		if offset == q.conf.arenaSize {
-			aid, offset = aid+1, 0
-		}
-
-		// check if all bytes are written
-		if counter == length {
-			break
-		}
+// writeLength leaves any partial length slot at the end of an arena unused,
+// preserving the v1 layout.
+func (q *MmapQueue) writeLength(position arenaCursor, length uint64) (arenaCursor, error) {
+	if q.conf.arenaSize-position.offset < cInt64Size {
+		position = nextWriteArena(position)
 	}
 
-	return aid, offset, nil
+	aa, err := q.getArena(position.node)
+	if err != nil {
+		return arenaCursor{}, err
+	}
+	aa.WriteUint64At(length, int64(position.offset))
+
+	position.offset += cInt64Size
+	if position.offset == q.conf.arenaSize {
+		position = nextWriteArena(position)
+	}
+	return position, nil
+}
+
+// writeBytes fills successive nodes until the payload is complete.
+func (q *MmapQueue) writeBytes(w writer, position arenaCursor) (arenaCursor, error) {
+	length := w.len()
+	for copied := 0; copied < length; {
+		aa, err := q.getArena(position.node)
+		if err != nil {
+			return arenaCursor{}, err
+		}
+
+		bytesWritten := w.writeTo(aa, position.offset, copied)
+		copied += bytesWritten
+		position.offset += bytesWritten
+		if position.offset == q.conf.arenaSize {
+			position = nextWriteArena(position)
+		}
+	}
+	return position, nil
 }

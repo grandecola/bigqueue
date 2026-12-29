@@ -209,7 +209,7 @@ func TestCrashRecovery_GC(t *testing.T) {
 	// Update global head since it's lazily updated in GC.
 	// Actually we should just read the consumer head because global head only advances
 	// when GC happens and there aren't many extra arenas.
-	consumerHeadAid, _ := bq.md.getConsumerHead(bq.dc)
+	consumerHeadAid, _ := bq.md.getConsumerHead(bq.dc.base)
 	t.Logf("Consumer head advanced to arena #%d", consumerHeadAid)
 
 	if consumerHeadAid < 4 {

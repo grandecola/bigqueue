@@ -15,15 +15,38 @@ func newArena(file string, size int) (*mmap.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	return mapArenaFile(fd, size)
+}
 
+// openArena remaps a committed file without creating or extending it. A missing
+// or short file in the readable range is an I/O error, not an empty arena.
+func openArena(file string, size int) (*mmap.File, error) {
+	fd, err := os.OpenFile(file, os.O_RDWR, 0)
+	if err != nil {
+		return nil, fmt.Errorf("opening arena: %w", err)
+	}
+	info, err := fd.Stat()
+	if err != nil {
+		_ = fd.Close()
+		return nil, fmt.Errorf("stat arena: %w", err)
+	}
+	if info.Size() < int64(size) {
+		_ = fd.Close()
+		return nil, fmt.Errorf("arena %q is shorter than %d bytes", file, size)
+	}
+	return mapArenaFile(fd, size)
+}
+
+// mapArenaFile takes ownership of fd and closes it after the mmap attempt.
+func mapArenaFile(fd *os.File, size int) (*mmap.File, error) {
 	m, err := mmap.NewSharedFileMmap(fd, 0, size, syscall.PROT_READ|syscall.PROT_WRITE)
+	closeErr := fd.Close()
 	if err != nil {
 		return nil, fmt.Errorf("error in mmaping a file :: %w", err)
 	}
-
-	// We can close the file descriptor here.
-	if err := fd.Close(); err != nil {
-		return nil, fmt.Errorf("error in closing the fd :: %w", err)
+	if closeErr != nil {
+		_ = m.Unmap()
+		return nil, fmt.Errorf("error in closing the fd :: %w", closeErr)
 	}
 
 	return m, nil
@@ -39,11 +62,13 @@ func openOrCreateFile(file string, size int64) (*os.File, error) {
 
 	info, err := fd.Stat()
 	if err != nil {
+		_ = fd.Close()
 		return nil, fmt.Errorf("error in finding info for file :: %w", err)
 	}
 
 	if info.Size() < size {
 		if err := fd.Truncate(size); err != nil {
+			_ = fd.Close()
 			return nil, fmt.Errorf("error in truncating file :: %w", err)
 		}
 	}

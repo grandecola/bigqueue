@@ -53,7 +53,7 @@ func TestArenaGC(t *testing.T) {
 		t.Fatalf("failed to flush: %v", err)
 	}
 
-	headAid, _ := bq.md.getConsumerHead(bq.dc)
+	headAid, _ := bq.md.getConsumerHead(bq.dc.base)
 	bq.Close()
 
 	// 3. Reopen to trigger GC
