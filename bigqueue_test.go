@@ -16,9 +16,9 @@ import (
 
 func checkInMemArenaInvariant(t *testing.T, bq *MmapQueue) {
 	t.Helper()
-	if limit := bq.conf.maxInMemArenas; limit > 0 && len(bq.am.mapped) > limit {
+	if bq.am.inMem > bq.conf.maxInMemArenas {
 		t.Fatalf("# of in memory arenas should not be more than %v, actual: %v",
-			limit, len(bq.am.mapped))
+			bq.conf.maxInMemArenas, len(bq.am.arenas))
 	}
 }
 
